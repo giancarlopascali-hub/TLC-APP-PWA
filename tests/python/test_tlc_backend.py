@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -30,6 +31,41 @@ def plate_with_dark_band() -> str:
     # new origin-to-front profile should locate it at an interior Rf.
     image[50:59, 8:32] = 0
     return image_data_url(image)
+
+
+@pytest.mark.parametrize(
+    ("angle", "rotation", "external_center"),
+    [
+        (-math.pi / 2, Image.Transpose.ROTATE_270, (29, 50)),
+        (-3 * math.pi / 2, Image.Transpose.ROTATE_90, (30, 49)),
+    ],
+)
+def test_quarter_turned_lane_matches_physically_rotated_plate(
+    angle: float, rotation: Image.Transpose, external_center: tuple[int, int]
+) -> None:
+    source = np.full((60, 100, 3), 180, dtype=np.uint8)
+    source[25:35, 18:27] = 35
+    source[25:35, 61:70] = 65
+    rotated = np.asarray(Image.fromarray(source, mode="RGB").transpose(rotation))
+    settings = {
+        "peak_detection": True, "peak_prominence": 50, "peak_distance": 4,
+        "peak_threshold": 50, "smooth_sigma": 0, "polarity_mode": "dark",
+    }
+    in_app = tlc_backend.generate_profiles({
+        **settings, "image": image_data_url(source),
+        "lanes": [{"id": "lane", "cx": 50, "cy": 30, "w": 10, "h": 80, "angle": angle}],
+    })["results"][0]
+    external = tlc_backend.generate_profiles({
+        **settings, "image": image_data_url(rotated),
+        "lanes": [{"id": "lane", "cx": external_center[0], "cy": external_center[1],
+                   "w": 10, "h": 80, "angle": 0}],
+    })["results"][0]
+    assert len(in_app["profile_display"]) == 80
+    assert in_app["profile_display"] == external["profile_display"]
+    assert in_app["profile_analysis"] == external["profile_analysis"]
+    assert [(peak["idx"], peak["rf"]) for peak in in_app["peaks"]] == [
+        (peak["idx"], peak["rf"]) for peak in external["peaks"]
+    ]
 
 
 def test_shared_area_fixtures() -> None:
@@ -145,6 +181,18 @@ def test_crop_returns_a_jpeg_and_honours_normalised_negative_dimensions() -> Non
     assert response["image"].startswith("data:image/jpeg;base64,")
     cropped = tlc_backend.load_image(response["image"])
     assert cropped.shape[:2] == (10, 20)
+
+
+def test_three_turn_crop_selects_source_first_and_keeps_full_rotated_extent() -> None:
+    source = np.zeros((40, 70, 3), dtype=np.uint8)
+    source[10:30, 20:60] = (30, 200, 60)
+    result = tlc_backend.crop_image({
+        "image": image_data_url(source), "x": 20, "y": 10,
+        "w": 40, "h": 20, "angle": 3 * math.pi / 2,
+    })
+    cropped = tlc_backend.load_image(result["image"])
+    assert cropped.shape[:2] == (40, 20)
+    assert np.mean(cropped[:, :, 1]) > 180
 
 
 def test_crop_rejects_empty_or_nonfinite_geometry() -> None:

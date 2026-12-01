@@ -591,6 +591,8 @@ def _validate_lanes(value: Any) -> list[dict[str, Any]]:
             maximum=MAX_LANE_DIMENSION,
             error_type=GeometryValidationError,
         )
+        if width * height > MAX_IMAGE_PIXELS:
+            raise GeometryValidationError("Lane sampling area exceeds the supported limit.")
         angle = _finite_number(
             raw_lane.get("angle", 0),
             f"lanes[{index}].angle",
@@ -696,6 +698,40 @@ def _validate_profile_settings(data: Any) -> _ProfileSettings:
     )
 
 
+def _extract_lane_roi(image: np.ndarray, lane: Mapping[str, Any]) -> np.ndarray:
+    """Sample the lane in displayed axes without clipping a quarter-turned image."""
+
+    image_height, image_width = image.shape[:2]
+    cx, cy = float(lane["cx"]), float(lane["cy"])
+    width, height, angle = float(lane["w"]), float(lane["h"]), float(lane["angle"])
+    x1, x2 = int(cx - width / 2), int(cx + width / 2)
+    y1, y2 = int(cy - height / 2), int(cy + height / 2)
+
+    # Preserve the established result for images that have not been rotated.
+    if abs(angle) < 1e-12:
+        return image[max(0, y1):min(image_height, y2), max(0, x1):min(image_width, x2)]
+
+    horizontal = np.arange(x1, x2, dtype=np.float32) - cx
+    vertical = np.arange(y1, y2, dtype=np.float32) - cy
+    if not horizontal.size or not vertical.size:
+        return image[:0, :0]
+    u, v = np.meshgrid(horizontal, vertical)
+    cosine, sine = math.cos(angle), math.sin(angle)
+    map_x = np.asarray(cx + cosine * u - sine * v, dtype=np.float32)
+    map_y = np.asarray(cy + sine * u + cosine * v, dtype=np.float32)
+    valid = (map_x >= 0) & (map_x < image_width) & (map_y >= 0) & (map_y < image_height)
+    if not valid.any():
+        return image[:0, :0]
+    valid_rows = np.flatnonzero(valid.any(axis=1))
+    valid_columns = np.flatnonzero(valid.any(axis=0))
+    row_slice = slice(int(valid_rows[0]), int(valid_rows[-1]) + 1)
+    column_slice = slice(int(valid_columns[0]), int(valid_columns[-1]) + 1)
+    return cv2.remap(
+        image, map_x[row_slice, column_slice], map_y[row_slice, column_slice],
+        cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0,
+    )
+
+
 def _lane_profile(
     image: np.ndarray,
     lane: Mapping[str, Any],
@@ -703,18 +739,7 @@ def _lane_profile(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Return origin-to-front display and analysis arrays for one lane."""
 
-    center = (float(lane["cx"]), float(lane["cy"]))
-    angle_degrees = math.degrees(-float(lane["angle"]))
-    matrix = cv2.getRotationMatrix2D(center, angle_degrees, 1.0)
-    straight = cv2.warpAffine(image, matrix, (image.shape[1], image.shape[0]))
-
-    half_width = float(lane["w"]) / 2.0
-    half_height = float(lane["h"]) / 2.0
-    y1 = max(0, int(float(lane["cy"]) - half_height))
-    y2 = min(straight.shape[0], int(float(lane["cy"]) + half_height))
-    x1 = max(0, int(float(lane["cx"]) - half_width))
-    x2 = min(straight.shape[1], int(float(lane["cx"]) + half_width))
-    roi = straight[y1:y2, x1:x2]
+    roi = _extract_lane_roi(image, lane)
     if roi.size == 0:
         empty = np.array([], dtype=np.float64)
         return empty, empty
@@ -851,7 +876,7 @@ def _detect_lane_peaks(
 
 
 def crop_image(data: Any) -> dict[str, str]:
-    """Rotate and crop a data-URL image using validated image coordinates."""
+    """Crop source-image coordinates, then bake in the displayed rotation."""
 
     payload = _as_mapping(data)
     image = payload.get("image")
@@ -896,12 +921,6 @@ def crop_image(data: Any) -> dict[str, str]:
         raise CropValidationError("The crop must have a non-zero width and height.")
 
     color = load_image(image)
-    if angle != 0:
-        matrix = cv2.getRotationMatrix2D(
-            (color.shape[1] / 2, color.shape[0] / 2), math.degrees(-angle), 1.0
-        )
-        color = cv2.warpAffine(color, matrix, (color.shape[1], color.shape[0]))
-
     x1, x2 = sorted((int(x), int(x + width)))
     y1, y2 = sorted((int(y), int(y + height)))
     x1, x2 = max(0, x1), min(color.shape[1], x2)
@@ -912,6 +931,29 @@ def crop_image(data: Any) -> dict[str, str]:
         raise CropValidationError("The selected crop exceeds the supported size limit.")
 
     crop = color[y1:y2, x1:x2]
+    turns = round(angle / (math.pi / 2))
+    if math.isclose(angle, turns * math.pi / 2, abs_tol=1e-8):
+        turn = turns % 4
+        if turn == 1:
+            crop = cv2.rotate(crop, cv2.ROTATE_90_CLOCKWISE)
+        elif turn == 2:
+            crop = cv2.rotate(crop, cv2.ROTATE_180)
+        elif turn == 3:
+            crop = cv2.rotate(crop, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    elif angle:
+        crop_height, crop_width = crop.shape[:2]
+        cosine, sine = abs(math.cos(angle)), abs(math.sin(angle))
+        rotated_width = int(math.ceil(crop_width * cosine + crop_height * sine))
+        rotated_height = int(math.ceil(crop_width * sine + crop_height * cosine))
+        if (rotated_width > MAX_IMAGE_DIMENSION or rotated_height > MAX_IMAGE_DIMENSION
+                or rotated_width * rotated_height > MAX_CROP_PIXELS):
+            raise CropValidationError("The rotated crop exceeds the supported size limit.")
+        matrix = cv2.getRotationMatrix2D(
+            (crop_width / 2, crop_height / 2), -math.degrees(angle), 1.0
+        )
+        matrix[0, 2] += (rotated_width - crop_width) / 2
+        matrix[1, 2] += (rotated_height - crop_height) / 2
+        crop = cv2.warpAffine(crop, matrix, (rotated_width, rotated_height))
     encoded_ok, encoded = cv2.imencode(
         ".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 90]
     )

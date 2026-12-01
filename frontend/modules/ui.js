@@ -49,14 +49,15 @@ export function setupAnalysisControls(onChanged) {
   const controls = [
     ['peak-sens', 'peakProminence'], ['peak-res', 'peakDistance'], ['peak-width', 'peakThreshold'],
   ];
-  controls.forEach(([id, property]) => $(id)?.addEventListener('input', event => {
-    const raw = Number(event.target.value);
-    const maximum = property === 'peakProminence' ? 80 : property === 'peakDistance' ? 50 : 100;
-    const minimum = property === 'peakThreshold' ? 0 : 1;
-    state[property] = Math.max(minimum, Math.min(maximum, Number.isFinite(raw) ? raw : minimum));
-    event.target.value = String(state[property]);
-    onChanged(true);
-  }));
+  controls.forEach(([id, property]) => {
+    const input = $(id);
+    if (!input) return;
+    bindBoundedNumberInput(input, value => {
+      if (state[property] === value) return;
+      state[property] = value;
+      onChanged(true);
+    });
+  });
   $('btn-restore-defaults')?.addEventListener('click', () => {
     saveUndoSnapshot();
     state.peakProminence = 40; state.peakDistance = 8; state.peakThreshold = 50;
@@ -66,6 +67,25 @@ export function setupAnalysisControls(onChanged) {
   document.querySelectorAll('.mode-item').forEach(button => button.addEventListener('click', () => {
     document.querySelectorAll('.mode-item').forEach(item => item.classList.toggle('active', item === button)); state.integrationMethod = button.dataset.imode; onChanged(false, 'table');
   }));
+}
+
+/** Keep a numeric draft untouched until it is complete; commit bounds on blur. */
+export function bindBoundedNumberInput(input, onCommit) {
+  const minimum = Number(input.min);
+  const maximum = Number(input.max);
+  input.addEventListener('input', () => {
+    const draft = input.value.trim();
+    if (!draft) return;
+    const value = Number(draft);
+    if (Number.isFinite(value) && value >= minimum && value <= maximum) onCommit(value);
+  });
+  input.addEventListener('blur', () => {
+    const draft = input.value.trim();
+    const parsed = draft ? Number(draft) : minimum;
+    const value = Number.isFinite(parsed) ? Math.max(minimum, Math.min(maximum, parsed)) : minimum;
+    input.value = String(value);
+    onCommit(value);
+  });
 }
 
 export function setupSettings(onChanged, onLaneWidthInput, onLaneWidthCommit, onShoulderCommit, onAsymmetryCommit) {
@@ -89,21 +109,33 @@ export function setupSettings(onChanged, onLaneWidthInput, onLaneWidthCommit, on
   document.querySelectorAll('.wl-preset-btn').forEach(button => button.addEventListener('click', () => {
     const value = button.dataset.wl; state.wavelengthPreset = value; state.targetWavelength = value === 'full' ? null : Number(value); syncControls(); onChanged(false, 'render'); onChanged(true);
   }));
-  $('wl-custom')?.addEventListener('change', event => {
-    const value = Math.floor(Math.max(380, Math.min(750, Number(event.target.value) || 540)) + 0.5); state.wavelengthPreset = 'custom'; state.targetWavelength = value; event.target.value = String(value); syncControls(); onChanged(false, 'render'); onChanged(true);
+  $('wl-custom')?.addEventListener('blur', event => {
+    const draft = event.target.value.trim();
+    const parsed = draft ? Number(draft) : 380;
+    const value = Math.floor(Math.max(380, Math.min(750, Number.isFinite(parsed) ? parsed : 380)) + 0.5);
+    event.target.value = String(value);
+    if (state.wavelengthPreset === 'custom' && state.targetWavelength === value) return;
+    state.wavelengthPreset = 'custom'; state.targetWavelength = value; syncControls(); onChanged(false, 'render'); onChanged(true);
   });
-  const changeWindow = event => {
-    const value = Math.floor(Math.max(0, Math.min(50, Number(event.target.value) || 0)) + 0.5);
+  const changeWindow = (event, fromNumber = false) => {
+    const draft = String(event.target.value).trim();
+    const parsed = draft ? Number(draft) : 0;
+    const value = Math.floor(Math.max(0, Math.min(50, Number.isFinite(parsed) ? parsed : 0)) + 0.5);
+    if (fromNumber) event.target.value = String(value);
+    if (state.wavelengthBandwidth === value) return;
     state.wavelengthBandwidth = value;
     syncControls(); onChanged(false, 'render'); onChanged(true);
   };
-  $('wl-bandwidth-number')?.addEventListener('change', changeWindow);
-  $('wl-bandwidth-slider')?.addEventListener('input', changeWindow);
+  $('wl-bandwidth-number')?.addEventListener('blur', event => changeWindow(event, true));
+  $('wl-bandwidth-slider')?.addEventListener('input', event => changeWindow(event));
 }
 
 export function syncControls() {
   const values = { 'peak-sens': state.peakProminence, 'peak-res': state.peakDistance, 'peak-width': state.peakThreshold, 'wl-custom': state.targetWavelength ?? 540, 'wl-bandwidth-number': state.wavelengthBandwidth, 'wl-bandwidth-slider': state.wavelengthBandwidth };
-  Object.entries(values).forEach(([id, value]) => { if ($(id)) $(id).value = value; });
+  Object.entries(values).forEach(([id, value]) => {
+    const input = $(id);
+    if (input && document.activeElement !== input) input.value = value;
+  });
   document.querySelectorAll('.mode-btn').forEach(button => button.classList.toggle('active', button.dataset.mode === state.polarityMode));
   document.querySelectorAll('.mode-item').forEach(button => button.classList.toggle('active', button.dataset.imode === state.integrationMethod));
   document.querySelectorAll('.wl-preset-btn').forEach(button => button.classList.toggle('active', button.dataset.wl === state.wavelengthPreset));

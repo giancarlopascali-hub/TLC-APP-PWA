@@ -1,4 +1,4 @@
-const CACHE_NAME = 'aq-tlc-pro-v2';
+const CACHE_NAME = 'aq-tlc-pro-v3';
 const ASSETS = [
   './',
   './index.html',
