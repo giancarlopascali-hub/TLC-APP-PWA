@@ -11,13 +11,18 @@ import { renderProfiles, renderTable } from './profiles.js';
 import { tagKeptFitPeaks } from './shoulder.js';
 import { setStatus, syncControls } from './ui.js';
 
+let imageRevision = 0;
+
 export async function handleFile(file) {
   if (!file || !file.type.startsWith('image/')) { setStatus('Choose a supported image file.', 'error'); return; }
   if (file.size > MAX_CLIENT_UPLOAD_BYTES) { setStatus('This image is too large to process on a mobile device. Use an image below 16 MB.', 'error'); return; }
+  const revision = ++imageRevision;
   clearPendingRequests();
   try {
     const raw = await readFileAsDataUrl(file);
+    if (revision !== imageRevision) return;
     const image = await loadImage(raw);
+    if (revision !== imageRevision) return;
     const scale = Math.min(1, MAX_CLIENT_IMAGE_EDGE / Math.max(image.naturalWidth, image.naturalHeight));
     const width = Math.max(1, Math.round(image.naturalWidth * scale)); const height = Math.max(1, Math.round(image.naturalHeight * scale));
     const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
@@ -26,13 +31,17 @@ export async function handleFile(file) {
     // Loading the decoded canvas image is asynchronous.  Rendering before it
     // resolves leaves the workspace blank until a later interaction redraws
     // the canvas (for example, a pinch-to-zoom gesture).
-    await setImage(dataUrl, { original: dataUrl, clearAnnotations: true });
+    if (!await setImage(dataUrl, { original: dataUrl, clearAnnotations: true, revision })) return;
     $('view-landing')?.classList.add('hidden'); $('view-workspace')?.classList.remove('hidden');
     persistAndRender(); setStatus('Image loaded. Mark origin and solvent-front lines to continue.', 'success');
   } catch (error) { setStatus(error.message || 'The image could not be loaded.', 'error'); }
 }
 
-export function setImage(dataUrl, { original = state.originalB64, clearAnnotations = false } = {}) {
+export async function setImage(dataUrl, {
+  original = state.originalB64, clearAnnotations = false, revision = ++imageRevision,
+} = {}) {
+  const image = await loadImage(dataUrl);
+  if (revision !== imageRevision) return null;
   state.imgB64 = dataUrl; state.originalB64 = original || dataUrl;
   if (clearAnnotations) {
     state.lines = []; state.spottingMarks = []; state.lanes = []; state.activeLane = null; state.activeLine = null; state.activeMark = null;
@@ -40,15 +49,16 @@ export function setImage(dataUrl, { original = state.originalB64, clearAnnotatio
     state.laneWidth = null;
     state.imageRotation = 0; state.view = { zoom: 1, dx: 0, dy: 0 }; state.chartView = { zoom: 1, offset: 0 };
   }
-  return loadImage(dataUrl).then(image => {
-    state.imgEl = image; state.imgW = image.naturalWidth; state.imgH = image.naturalHeight; return image;
-  });
+  state.imgEl = image; state.imgW = image.naturalWidth; state.imgH = image.naturalHeight;
+  return image;
 }
 
 export async function hydrateCurrentImage() {
   if (!state.imgB64) return false;
+  const revision = imageRevision;
   try {
     const image = await loadImage(state.imgB64);
+    if (revision !== imageRevision) return false;
     state.imgEl = image;
     state.imgW ||= image.naturalWidth; state.imgH ||= image.naturalHeight;
     $('view-landing')?.classList.add('hidden'); $('view-workspace')?.classList.remove('hidden');
@@ -90,7 +100,7 @@ export async function receiveCrop(data) {
     // A crop creates a new image, so no response calculated for the previous
     // image may be allowed to update it.
     clearPendingRequests();
-    await setImage(data.image, { original: state.originalB64, clearAnnotations: true });
+    if (!await setImage(data.image, { original: state.originalB64, clearAnnotations: true })) return;
     state.transient.roiRect = null; persistAndRender(); setStatus('Crop applied. Mark lines and lanes again for the cropped image.', 'success');
   } catch (error) { setStatus(error.message || 'Could not apply the crop.', 'error'); }
 }
@@ -140,14 +150,18 @@ export function calculateLanes() {
 
 export async function resetWorkspace() {
   if (!state.originalB64) return;
+  const revision = ++imageRevision;
   clearPendingRequests();
   saveUndoSnapshot(); state.lines = []; state.spottingMarks = []; state.lanes = []; state.activeLane = null; state.activeLine = null; state.activeMark = null; state.imageRotation = 0; state.view = { zoom: 1, dx: 0, dy: 0 };
-  await setImage(state.originalB64, { original: state.originalB64, clearAnnotations: true }); persistAndRender(); setStatus('Workspace reset to the original image.', 'success');
+  if (!await setImage(state.originalB64, { original: state.originalB64, clearAnnotations: true, revision })) return;
+  persistAndRender(); setStatus('Workspace reset to the original image.', 'success');
 }
 
 export async function undo() {
   const snapshot = state.undoStack.pop();
   if (!snapshot) { setStatus('Nothing to undo.', 'info'); return; }
+  ++imageRevision;
+  clearPendingRequests();
   try {
     restoreProject(JSON.parse(snapshot)); await hydrateCurrentImage(); persistProject();
     if (state.lanes.length) requestDensitograms(false, { coalesce: false });
@@ -156,6 +170,7 @@ export async function undo() {
 }
 
 export function startNewProject() {
+  ++imageRevision;
   clearPendingRequests(); clearStoredProject(); window.location.reload();
 }
 
