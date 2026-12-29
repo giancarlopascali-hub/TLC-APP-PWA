@@ -1,5 +1,5 @@
 import { analysisProfileFor, calculateRf, displayProfileFor, remeasurePeak } from './analysis.js';
-import { areaCalibrationQualifier, areaCalibrationSummary, buildAreaCalibration,
+import { calibrationArea, areaCalibrationQualifier, areaCalibrationSummary, buildAreaCalibration,
   buildMwCalibration, orderPeakRows, relativeQuantitation } from './calibration.js';
 import { render } from './render.js';
 import { saveUndoSnapshot, persistProject } from './storage.js';
@@ -95,7 +95,7 @@ function fitReviewPanel(lane) {
     const quality = group.quality || {};
     const area = Number(group.measured_cluster_area);
     const improvement = Number(quality.improvement);
-    const detail = `Rf ${Number(group.original_peak?.rf ?? 0).toFixed(3)} · ${Number.isFinite(area) ? area.toFixed(1) : '—'} measured AU · ${Number.isFinite(improvement) ? (improvement * 100).toFixed(0) : '—'}% fit improvement`;
+    const detail = `Rf ${Number(group.original_peak?.rf ?? 0).toFixed(3)} · ${Number.isFinite(area) ? area.toFixed(1) : '—'} measured AU (normalised) · ${Number.isFinite(improvement) ? (improvement * 100).toFixed(0) : '—'}% fit improvement`;
     card.append(makeElement('p', { className: 'fit-metrics', text: detail }));
     card.append(makeElement('p', { className: 'fit-metrics', text: fitAsymmetrySummary(group) }));
     card.append(makeElement('p', { className: 'fit-metrics', text: `Width ${Number(group.width_threshold ?? state.peakThreshold).toFixed(0)}% · ${fitIntegrationSegments(group).length} measured interval${fitIntegrationSegments(group).length === 1 ? '' : 's'} · ${group.status === 'resolved' ? 'two fitted components' : String(group.reason || 'insufficient evidence').replaceAll('_', ' ')}` }));
@@ -361,11 +361,12 @@ function appendPeakRow(body, peak, sourceIndex, displayIndex, areaCalibration, m
     const ratio = numberInput(peak.absRatio ?? 1, .1, value => { lane.peaks[sourceIndex].absRatio = value > 0 ? value : 1; renderTable(); persistProject(); });
     addCell(row, ratio); addCell(row, `${peak.correctedPercent.toFixed(1)}%`);
   } else if (state.integrationMethod === 'calibration') {
-    addCell(row, Number(peak.area || 0).toFixed(1)); addCell(row, typeSelect(peak, sourceIndex));
+    const measured = calibrationArea(lane, peak);
+    addCell(row, Number.isFinite(measured) ? measured.toFixed(1) : '—'); addCell(row, typeSelect(peak, sourceIndex));
     if (peak.type === 'S') addCell(row, numberInput(peak.calibrationValue ?? '', .01, value => { lane.peaks[sourceIndex].calibrationValue = value; renderTable(); persistProject(); }));
     else {
-      const estimate = peak.type === 'A' && areaCalibration.evaluate ? areaCalibration.evaluate(peak.area) : null;
-      const qualifier = peak.type === 'A' ? areaCalibrationQualifier(areaCalibration, peak.area, estimate) : '';
+      const estimate = peak.type === 'A' && areaCalibration.evaluate ? areaCalibration.evaluate(measured) : null;
+      const qualifier = peak.type === 'A' ? areaCalibrationQualifier(areaCalibration, measured, estimate) : '';
       const value = makeElement('span', { text: Number.isFinite(estimate) ? estimate.toFixed(2) : '—' });
       if (qualifier) {
         const note = makeElement('small', { className: 'calibration-qualifier', text: qualifier });

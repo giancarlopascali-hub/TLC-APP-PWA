@@ -1,4 +1,4 @@
-import { areaCalibrationQualifier, areaCalibrationSummary, buildAreaCalibration,
+import { calibrationArea, areaCalibrationQualifier, areaCalibrationSummary, buildAreaCalibration,
   buildMwCalibration, orderPeakRows, relativeQuantitation } from './calibration.js';
 import { analysisProfileFor } from './analysis.js';
 import { state } from './state.js';
@@ -117,16 +117,17 @@ export function reportRows(lane) {
     const name = escapeHtml(peak.name || `#${index + 1}`)
       + (isFittedPeak(peak) ? '<small class="fit-area-label" style="display:block;color:#8055b7">Model allocated</small>' : '');
     const rf = Number(peak.rf || 0).toFixed(3);
-    const area = Number(peak.area || 0).toFixed(1);
+    const measured = method === 'calibration' ? calibrationArea(lane, peak) : Number(peak.area || 0);
+    const area = Number.isFinite(measured) ? measured.toFixed(1) : '—';
     if (method === 'relative') return `<tr><td>${name}</td><td>${rf}</td><td>${area}</td><td>${peak.relativePercent.toFixed(1)}%</td><td>${peak.absRatio}</td><td>${peak.correctedPercent.toFixed(1)}%</td></tr>`;
     if (method === 'calibration') {
-      const estimate = peak.type === 'A' && areaCalibration.evaluate ? areaCalibration.evaluate(peak.area) : null;
+      const estimate = peak.type === 'A' && areaCalibration.evaluate ? areaCalibration.evaluate(measured) : null;
       const entered = peak.calibrationValue;
       const validStandard = entered !== undefined && entered !== null && String(entered).trim() !== ''
         && Number.isFinite(Number(entered));
       const value = peak.type === 'S' ? (validStandard ? entered : 'N/A')
         : Number.isFinite(estimate) ? estimate.toFixed(2) : '—';
-      const qualifier = peak.type === 'A' ? areaCalibrationQualifier(areaCalibration, peak.area, estimate) : '';
+      const qualifier = peak.type === 'A' ? areaCalibrationQualifier(areaCalibration, measured, estimate) : '';
       return `<tr><td>${name}</td><td>${rf}</td><td>${area}</td><td>${escapeHtml(peak.type || 'N')}</td><td>${escapeHtml(value)}${qualifier ? `<small class="calibration-qualifier" style="display:block;color:#666">${escapeHtml(qualifier)}</small>` : ''}</td></tr>`;
     }
     const mw = peak.type === 'S' ? peak.mwValue : peak.type === 'A' && mwCalibration.evaluate ? mwCalibration.evaluate(peak.rf)?.toFixed(1) : '—';
@@ -149,7 +150,7 @@ export function reportFitSummary(lane) {
     const area = Number(group.measured_cluster_area);
     const improvement = Number(quality.improvement);
     const segments = fitIntegrationSegments(group);
-    return `<div class="fit-card" style="border:1px solid #b89ad3;border-radius:6px;padding:10px;margin:8px 0;break-inside:avoid"><strong>Shoulder review — ${escapeHtml(result)}</strong><p>Rf ${Number(group.original_peak?.rf ?? 0).toFixed(3)} · Width ${Number(group.width_threshold ?? state.peakThreshold).toFixed(0)}% · ${segments.length} measured interval${segments.length === 1 ? '' : 's'} · cluster ${Number.isFinite(area) ? area.toFixed(1) : '—'} AU · fit improvement ${Number.isFinite(improvement) ? (improvement * 100).toFixed(0) : '—'}% · ${escapeHtml(fitAsymmetrySummary(group))}</p></div>`;
+    return `<div class="fit-card" style="border:1px solid #b89ad3;border-radius:6px;padding:10px;margin:8px 0;break-inside:avoid"><strong>Shoulder review — ${escapeHtml(result)}</strong><p>Rf ${Number(group.original_peak?.rf ?? 0).toFixed(3)} · Width ${Number(group.width_threshold ?? state.peakThreshold).toFixed(0)}% · ${segments.length} measured interval${segments.length === 1 ? '' : 's'} · normalised cluster ${Number.isFinite(area) ? area.toFixed(1) : '—'} AU · fit improvement ${Number.isFinite(improvement) ? (improvement * 100).toFixed(0) : '—'}% · ${escapeHtml(fitAsymmetrySummary(group))}</p></div>`;
   }).join('');
   return `<section class="fit-summary" style="margin:18px 0"><h2>Shoulder review</h2>${cards}<p>Fitted component areas partition measured Width%-controlled intervals. The blue trace remains the measured profile; teal and purple lines show the fitted total and components.</p></section>`;
 }
@@ -174,7 +175,7 @@ export async function exportReport(scope = 'lane') {
     if (!analysisReady(state)) throw new Error('Analysis changed while the report was preparing. Wait for the update and export again.');
   const sections = lanes.map(lane => {
     const title = escapeHtml(lane.name || `Lane ${lane.id}`);
-    return `<section class="report-page"><header><div><h1>AQ-TLC analytical report <small>v1.3</small></h1><p>Sample: <strong>${title}</strong></p></div><time>${escapeHtml(new Date().toLocaleString())}</time></header><div class="images"><img alt="Lane strip" src="${laneStrip(lane, image)}"><img alt="Densitogram" src="${laneChart(lane)}"></div><p class="method">Method: ${escapeHtml(state.integrationMethod)}. Ordinary areas integrate the normalized measured signal; fitted component areas partition the measured Width%-controlled interval union.</p>${reportFitSummary(lane)}${reportRows(lane)}</section>`;
+    return `<section class="report-page"><header><div><h1>AQ-TLC analytical report <small>v1.6</small></h1><p>Sample: <strong>${title}</strong></p></div><time>${escapeHtml(new Date().toLocaleString())}</time></header><div class="images"><img alt="Lane strip" src="${laneStrip(lane, image)}"><img alt="Densitogram" src="${laneChart(lane)}"></div><p class="method">Method: ${escapeHtml(state.integrationMethod)}. Peak areas use the ${state.integrationMethod === 'calibration' ? 'smoothed signal before lane normalisation' : 'normalised signal'}. Split peaks share the measured area across their integration windows.</p>${reportFitSummary(lane)}${reportRows(lane)}</section>`;
   }).join('');
     const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>AQ-TLC analytical report</title><style>body{font:14px system-ui,sans-serif;color:#222;margin:0 auto;max-width:1100px;padding:30px}header{display:flex;justify-content:space-between;border-bottom:3px solid #0366d6;margin-bottom:22px}h1{color:#0366d6;margin:0}.images{border:1px solid #ddd;border-radius:8px;overflow:hidden}.images img{display:block;width:100%}table{width:100%;border-collapse:collapse;margin-top:24px}th,td{border:1px solid #ddd;padding:8px;text-align:left}th{background:#f6f8fa}.method{color:#555}.report-action{margin:0 0 20px;padding:9px 14px;font:600 14px system-ui,sans-serif;color:#fff;background:#0366d6;border:0;border-radius:6px}@media print{.report-page{page-break-after:always}.report-action{display:none}}</style></head><body><button class="report-action" onclick="window.print()">Print / Save as PDF</button>${sections}<script>window.addEventListener('load',function(){window.setTimeout(function(){window.print();},200);});<\/script></body></html>`;
     if (popup) {

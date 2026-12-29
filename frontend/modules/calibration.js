@@ -1,4 +1,32 @@
-import { isFiniteNumber } from './analysis.js';
+import { displayProfileFor, integratePeakArea, isFiniteNumber } from './analysis.js';
+import { fitGroups, fitIntegrationSegments, isFittedPeak } from './shoulder.js';
+
+/** Integrate d(i) over the current bounds. Never overwrite the stored s(i) area. */
+export function calibrationArea(lane, peak) {
+  const profile = displayProfileFor(lane);
+  if (profile.length < 2) return NaN;
+  const integrate = (left, right) => {
+    if (!Number.isInteger(left) || !Number.isInteger(right)
+        || left < 0 || right >= profile.length || right < left) return NaN;
+    return integratePeakArea(profile, left, right);
+  };
+  if (!isFittedPeak(peak)) {
+    return integrate(peak.area_lb ?? peak.lb, peak.area_rb ?? peak.rb);
+  }
+
+  // Integrate the measured union once, excluding gaps. Each component gets
+  // its fitted fraction of that signal, even where its own window overlaps.
+  const group = fitGroups(lane).find(item => item.id === peak.fit_group_id);
+  const segments = fitIntegrationSegments(group);
+  const components = group?.components;
+  const component = components?.[peak.fit_component_index];
+  if (!segments.length || !component) return NaN;
+  const measured = segments.reduce((sum, { lb, rb }) => sum + integrate(lb, rb), 0);
+  // Older saved fits contain only the rounded model integrals.
+  const share = component.area_fraction ?? (component.fit_area /
+    components.reduce((sum, item) => sum + Number(item.fit_area), 0));
+  return Number.isFinite(share) && share >= 0 && share <= 1 ? measured * share : NaN;
+}
 
 function standardsFor(lanes, mapper) {
   return (lanes || []).flatMap(lane => (lane.peaks || []).filter(peak => peak.type === 'S').map(mapper));
@@ -19,12 +47,12 @@ export function buildAreaCalibration(lanes) {
       const entered = peak.calibrationValue;
       const value = entered === undefined || entered === null || String(entered).trim() === ''
         ? NaN : Number(entered);
-      const area = Number(peak.area);
+      const area = calibrationArea(lane, peak);
       if (value === 0 && Number.isFinite(area) && area > 0) {
         zeroAmountConflict = true;
         continue;
       }
-      if (value === 0 && peak.area !== undefined && peak.area !== null && area === 0) continue;
+      if (value === 0 && area === 0) continue;
       if (!Number.isFinite(value) || value < 0 || !Number.isFinite(area) || area <= 0) {
         skippedCount++;
         continue;
@@ -125,7 +153,7 @@ export function areaCalibrationSummary(model) {
     const extension = model.levels.length > 1
       ? 'Above the highest standard, the last two measured levels define straight-line extrapolation.'
       : 'Values above the standard use the same proportional line.';
-    description = `Area calibration: ${pooling} Zero area is assumed to mean zero amount. ${method} ${extension}`;
+    description = `Area calibration uses the smoothed signal before lane normalisation. ${pooling} Zero area is assumed to mean zero amount. ${method} ${extension}`;
   }
   if (model.skippedCount) description += ` ${model.skippedCount} incomplete or invalid S spot${model.skippedCount === 1 ? ' was' : 's were'} excluded.`;
   return description;

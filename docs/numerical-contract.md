@@ -35,9 +35,11 @@ For each lane, the backend returns two arrays in the same direction:
 - `profile_analysis`: the same signal normalised to the inclusive range
   `0–100`, also origin-to-front.
 
-Automatic detection, manual peak editing, total areas, relative quantitation,
-and calibration calculations use `profile_analysis` only.  A chart can show
-either array, but drawing values must not change the analytical signal.
+Detection, boundary selection and relative percentages use `profile_analysis`.
+Area calibration integrates `profile_display` for standards and samples over
+the same bounds, preserving intensity differences between lanes. Recompute
+from the current profile after edits. Never substitute the normalised area
+when the display profile is missing. Molecular weight calibration uses Rf.
 
 ## Peak object
 
@@ -69,7 +71,7 @@ values.
 
 ## Area calculation
 
-For a normalised analysis signal `s` and inclusive bounds `L < R`:
+For inclusive bounds `L < R`, let `s` denote the selected signal above:
 
 ```text
 base = min(s[L], s[R])
@@ -81,8 +83,8 @@ area = sum from k=L to R-1 of
 Indices are clamped to the profile range.  Short profiles and `R <= L` have
 zero area.  Non-finite values are an error, not a silently rounded result.
 Values retain full practical precision in storage and are rounded only for the
-user interface or a report.  Units are arbitrary normalised intensity × sample
-index units until a validated calibration is applied.
+user interface or a report.  Areas have units of intensity × samples. Only the relative table uses
+the normalised signal to calculate percentages.
 
 ## Optional shoulder fitting
 
@@ -103,8 +105,10 @@ formula above. `measured_cluster_area` is the sum of those measured segment
 areas. The two fitted component integrals over the same segments supply
 fractions that allocate that measured area: their reported `peak.area` values
 sum to `measured_cluster_area` after rounding. `fit_area` is the unallocated
-model integral. Relative percentages and area calibration use the allocated
-`peak.area` values, while the original measured profile remains unchanged.
+model integral. Relative percentages use these allocated areas.
+For calibration, integrate the same segments on `profile_display` and multiply
+their sum by each component's `area_fraction` (its share of the total fitted
+integral). Use the stored fit integrals for older fits without fractions.
 
 `fit_groups[].bounds` aligns the window-local fit curves; `integration_segments`
 defines the measured support, and `integration_bounds` is only its outer range.

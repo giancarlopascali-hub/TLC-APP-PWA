@@ -606,6 +606,7 @@ def generate_profiles():
                         'rf':     round(rf, 3),
                         'height': round(float(p_rev[idx]), 2),
                         'area':   round(area, 2),
+                        'area_lb': lb, 'area_rb': rb,
                         'lb':     int(v_lb), 'rb': int(v_rb)
                     })
 

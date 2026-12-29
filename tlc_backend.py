@@ -972,9 +972,9 @@ def generate_profiles(data: Any) -> dict[str, Any]:
     """Generate origin-to-front profiles and optional automatic peak results.
 
     ``profile_display`` is baseline-corrected/smoothed display intensity and
-    ``profile_analysis`` is the same signal normalised to 0--100.  Every
-    reported automatic AUC uses only ``profile_analysis`` and ``area_lb`` /
-    ``area_rb`` inclusive integration bounds.
+    ``profile_analysis`` is the same signal normalised to 0--100.  Stored peak areas use
+    ``profile_analysis``. The workspace integrates ``profile_display`` over the
+    same windows for area calibration.
     """
 
     settings = _validate_profile_settings(data)

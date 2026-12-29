@@ -363,14 +363,56 @@ function renderTable() {
         const tr = document.createElement('tr'); if (pk.manual) tr.style.color = '#e34c26';
         let cells = `<td><input type="text" value="${pk.name || '#'+(i+1)}" style="background:transparent; border:none; color:inherit; width:45px;" onchange="state.activeLane.peaks[${i}].name=this.value; autoSave();"></td><td>${pk.rf.toFixed(3)}</td>`;
         if (state.integrationMethod === 'relative') { const corr = pk.area / (pk.absRatio || 1); cells += `<td>${pk.area.toFixed(1)}</td><td>${totalArea>0?((pk.area/totalArea)*100).toFixed(1):0}%</td><td><input type="number" step="0.1" value="${pk.absRatio||1}" style="background:transparent; border:1px solid #30363d; color:white; width:45px;" onchange="state.activeLane.peaks[${i}].absRatio=parseFloat(this.value)||1; renderTable(); autoSave();"></td><td>${totalCorrArea>0?((corr/totalCorrArea)*100).toFixed(1):0}%</td>`; }
-        else if (state.integrationMethod === 'calibration') { let val = '-'; if(pk.type==='S') val = `<input type="number" value="${pk.calibrationValue||''}" style="background:transparent; border:1px solid #30363d; color:white; width:60px;" onchange="state.activeLane.peaks[${i}].calibrationValue=parseFloat(this.value); renderTable(); autoSave();">`; else if(pk.type==='A') val = calCurve ? calCurve(pk.area).toFixed(2) : '-'; cells += `<td>${pk.area.toFixed(1)}</td><td>${getTypeSelect(i, pk.type)}</td><td>${val}</td>`; }
+        else if (state.integrationMethod === 'calibration') { const measured = calibrationArea(l, pk); let val = '-'; if(pk.type==='S') val = `<input type="number" value="${pk.calibrationValue||''}" style="background:transparent; border:1px solid #30363d; color:white; width:60px;" onchange="state.activeLane.peaks[${i}].calibrationValue=parseFloat(this.value); renderTable(); autoSave();">`; else if(pk.type==='A') val = calCurve && Number.isFinite(measured) ? calCurve(measured).toFixed(2) : '-'; cells += `<td>${Number.isFinite(measured) ? measured.toFixed(1) : '—'}</td><td>${getTypeSelect(i, pk.type)}</td><td>${val}</td>`; }
         else { let mw = '-'; if(pk.type==='S') mw = `<input type="number" value="${pk.mwValue||''}" style="background:transparent; border:1px solid #30363d; color:white; width:60px;" onchange="state.activeLane.peaks[${i}].mwValue=parseFloat(this.value); renderTable(); autoSave();">`; else if(pk.type==='A') mw = mwCurve ? mwCurve(pk.rf).toFixed(1) : '-'; cells += `<td>${getTypeSelect(i, pk.type)}</td><td>${mw}</td>`; }
         tr.innerHTML = cells; body.appendChild(tr);
     });
 }
 
 function getTypeSelect(i, type) { return `<select onchange="state.activeLane.peaks[${i}].type=this.value; renderTable(); autoSave();" style="background:#21262d; color:white; border:none; font-size:0.7rem;"><option value="N" ${type==='N'?'selected':''}>N</option><option value="S" ${type==='S'?'selected':''}>S</option><option value="A" ${type==='A'?'selected':''}>A</option></select>`; }
-function calculateCalibrationCurve() { const stds = []; state.lanes.forEach(l => (l.peaks||[]).forEach(pk => { if(pk.type==='S' && pk.calibrationValue) stds.push({area: pk.area, val: pk.calibrationValue}); })); if (stds.length < 1) return null; if (stds.length === 1) { const m = stds[0].val/stds[0].area; return a => a*m; } let sX=0, sY=0, sXY=0, sXX=0, n=stds.length; stds.forEach(s => { sX+=s.area; sY+=s.val; sXY+=s.area*s.val; sXX+=s.area*s.area; }); const m = (n*sXY - sX*sY)/(n*sXX - sX*sX), b = (sY - m*sX)/n; return a => Math.max(0, m*a + b); }
+// The fallback server sends d(i) front first. Automatic peaks retain
+// their wider integration bases. Manual edits use the current handles.
+function calibrationArea(lane, peak) {
+    const profile = lane.profile;
+    const left = peak.manual ? peak.lb : (peak.area_lb ?? peak.lb);
+    const right = peak.manual ? peak.rb : (peak.area_rb ?? peak.rb);
+    if (!profile?.length || !Number.isInteger(left) || !Number.isInteger(right)
+        || left < 0 || right >= profile.length || left > right) return NaN;
+    const value = i => profile[profile.length - 1 - i];
+    const baseline = Math.min(value(left), value(right));
+    let area = 0;
+    for (let i = left; i < right; i++) {
+        area += (Math.max(0, value(i) - baseline) + Math.max(0, value(i + 1) - baseline)) / 2;
+    }
+    return area;
+}
+
+function calculateCalibrationCurve() {
+    const stds = [];
+    for (const lane of state.lanes) {
+        for (const peak of lane.peaks || []) {
+            if (peak.type !== 'S' || !peak.calibrationValue) continue;
+            const area = calibrationArea(lane, peak);
+            if (Number.isFinite(area) && area > 0) stds.push({ area, val: peak.calibrationValue });
+        }
+    }
+    if (!stds.length) return null;
+    if (stds.length === 1) return area => area * stds[0].val / stds[0].area;
+    let sx = 0, sy = 0, sxy = 0, sxx = 0;
+    for (const { area, val } of stds) {
+        sx += area;
+        sy += val;
+        sxy += area * val;
+        sxx += area * area;
+    }
+    const n = stds.length;
+    const denominator = n * sxx - sx * sx;
+    if (denominator <= 0) return null;
+    const slope = (n * sxy - sx * sy) / denominator;
+    const intercept = (sy - slope * sx) / n;
+    return area => Math.max(0, slope * area + intercept);
+}
+
 function calculateMWCalibrationCurve() { const stds = []; state.lanes.forEach(l => (l.peaks||[]).forEach(pk => { if(pk.type==='S' && pk.mwValue) stds.push({rf: pk.rf, log: Math.log10(pk.mwValue)}); })); if (stds.length < 2) return null; stds.sort((a,b)=>a.rf-b.rf); return rf => { let i=0; if(rf <= stds[0].rf) i=0; else if(rf >= stds[stds.length-1].rf) i=stds.length-2; else for(let j=0; j<stds.length-1; j++) if(rf>=stds[j].rf && rf<=stds[j+1].rf) { i=j; break; } const s0=stds[i], s1=stds[i+1], m=(s1.log-s0.log)/(s1.rf-s0.rf); return Math.pow(10, s0.log + m*(rf-s0.rf)); }; }
 function calculateRf(idx, n) { return ( (1.05/1.10) - (1.0 - (idx/(n-1))) ) / ( (1.05/1.10) - (0.05/1.10) ); }
 function getImageCanvasPos(x, y, sx, sy) { const icx = (state.imgW*sx)/2; const icy = (state.imgH*sy)/2; const dx = x*sx - icx; const dy = y*sy - icy; const ca = Math.cos(state.imageRotation); const sa = Math.sin(state.imageRotation); return { cx: dx * ca - dy * sa + icx, cy: dx * sa + dy * ca + icy }; }
@@ -525,8 +567,9 @@ async function exportReport(type = null) {
             } else if (state.integrationMethod === 'relative') {
                 return `<tr style="${pk.manual ? 'background: rgba(227, 76, 38, 0.05);' : ''}"><td>${pk.name || '#'+(i+1)}</td><td style="text-align:center">${pk.rf.toFixed(3)}</td><td style="text-align:right">${pk.area.toFixed(1)}</td><td style="text-align:right">${totalArea > 0 ? ((pk.area/totalArea)*100).toFixed(1) : 0}%</td><td style="text-align:center">${pk.absRatio || 1}</td><td style="text-align:right">${totalCorrArea > 0 ? ((corrArea/totalCorrArea)*100).toFixed(1) : 0}%</td></tr>`;
             } else {
-                let valStr = pk.type === 'S' ? (pk.calibrationValue || 'N/A') : (pk.type === 'A' ? (calCurve ? calCurve(pk.area).toFixed(2) : '-') : 'N/A');
-                return `<tr style="${pk.manual ? 'background: rgba(227, 76, 38, 0.05);' : ''}"><td>${pk.name || '#'+(i+1)}</td><td style="text-align:center">${pk.rf.toFixed(3)}</td><td style="text-align:right">${pk.area.toFixed(1)}</td><td style="text-align:center">${pk.type||'N'}</td><td style="text-align:right">${valStr}</td></tr>`;
+                const measured = calibrationArea(l, pk);
+                let valStr = pk.type === 'S' ? (pk.calibrationValue || 'N/A') : (pk.type === 'A' ? (calCurve && Number.isFinite(measured) ? calCurve(measured).toFixed(2) : '-') : 'N/A');
+                return `<tr style="${pk.manual ? 'background: rgba(227, 76, 38, 0.05);' : ''}"><td>${pk.name || '#'+(i+1)}</td><td style="text-align:center">${pk.rf.toFixed(3)}</td><td style="text-align:right">${Number.isFinite(measured) ? measured.toFixed(1) : '—'}</td><td style="text-align:center">${pk.type||'N'}</td><td style="text-align:right">${valStr}</td></tr>`;
             }
         }).join('');
         const tableHeaders = state.integrationMethod === 'mw_calibration' ? `<tr><th>PEAK NAME</th><th style="text-align:center">Rf</th><th style="text-align:center">TYPE</th><th style="text-align:right">MW (kDa)</th></tr>` : state.integrationMethod === 'relative' ? `<tr><th>PEAK NAME</th><th style="text-align:center">Rf</th><th style="text-align:right">AREA (AU)</th><th style="text-align:right">% AREA</th><th style="text-align:center">ABS RATIO</th><th style="text-align:right">% CORR. AREA</th></tr>` : `<tr><th>PEAK NAME</th><th style="text-align:center">Rf</th><th style="text-align:right">AREA (AU)</th><th style="text-align:center">TYPE</th><th style="text-align:right">VALUE</th></tr>`;

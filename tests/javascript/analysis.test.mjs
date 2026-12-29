@@ -72,8 +72,9 @@ test('Width percentage changes the one authoritative integration interval', () =
 });
 
 test('calibration failures are explicit and relative totals cannot become NaN', () => {
-  assert.match(buildAreaCalibration([{ peaks: [{ type: 'S', area: 0, calibrationValue: 3 }] }]).error, /positive measured area/i);
-  assert.match(buildAreaCalibration([{ peaks: [{ type: 'S', area: 2, calibrationValue: 3 }, { type: 'S', area: 2, calibrationValue: 4 }] }]).error, /mean standard areas must increase/i);
+  assert.match(buildAreaCalibration([{ profile_display: [0, 0, 0], peaks: [{ type: 'S', area_lb: 0, area_rb: 2, calibrationValue: 3 }] }]).error, /positive measured area/i);
+  assert.match(buildAreaCalibration([3, 4].map(calibrationValue => ({ profile_display: [0, 2, 0],
+    peaks: [{ type: 'S', area_lb: 0, area_rb: 2, calibrationValue }] }))).error, /mean standard areas must increase/i);
   assert.match(buildMwCalibration([{ peaks: [{ type: 'S', rf: .5, mwValue: 20 }, { type: 'S', rf: .5, mwValue: 10 }] }]).error, /distinct/i);
   const relative = relativeQuantitation([{ area: 0 }, { area: 0 }]);
   assert.deepEqual(relative.map(item => item.relativePercent), [0, 0]);

@@ -2,13 +2,20 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  areaCalibrationQualifier, areaCalibrationSummary, buildAreaCalibration,
+  calibrationArea, areaCalibrationQualifier, areaCalibrationSummary, buildAreaCalibration,
 } from '../../frontend/modules/calibration.js';
 import { reportRows } from '../../frontend/modules/reports.js';
 import { state } from '../../frontend/modules/state.js';
 
 const standard = (area, calibrationValue) => ({ type: 'S', area, calibrationValue });
-const lanes = (...peaks) => [{ peaks }];
+// A three-sample triangular peak has area equal to its height.
+function measuredLane(peaks) {
+  return {
+    profile_display: peaks.flatMap(peak => [0, peak.area, 0]),
+    peaks: peaks.map((peak, i) => ({ ...peak, area_lb: 3 * i, area_rb: 3 * i + 2 })),
+  };
+}
+const lanes = (...peaks) => [measuredLane(peaks)];
 
 test('replicate areas form one mean level and one level stays proportional through zero', () => {
   const model = buildAreaCalibration(lanes(standard(8, 10), standard(12, '10')));
@@ -89,4 +96,56 @@ test('mobile report shows the shared model note, qualifiers, and unavailable res
   const invalid = reportRows(state.lanes[0]);
   assert.match(invalid, /Calibration unavailable: A zero-amount S standard has positive area/);
   assert.match(invalid, /<td>—<\/td>/);
+});
+
+test('doubling contrast doubles calibrated amounts and leaves both relative percentages unchanged', () => {
+  const lane = scale => ({
+    profile_display: [0, 10, 20, 10, 0, 0, 5, 10, 5, 0].map(x => 3 + scale * x),
+    profile_analysis: [0, 50, 100, 50, 0, 0, 25, 50, 25, 0],
+    peaks: [
+      { rf: 0.2, area: 200, area_lb: 0, area_rb: 4, absRatio: 2, type: 'A' },
+      { rf: 0.7, area: 100, area_lb: 5, area_rb: 9, type: 'A' },
+    ],
+  });
+  const reference = lane(1);
+  Object.assign(reference.peaks[0], { type: 'S', calibrationValue: 10 });
+  const sample = lane(2);
+  const plate = [reference, sample];
+  const model = buildAreaCalibration(plate);
+  assert.equal(model.levels[0].area, 40);
+  assert.deepEqual(sample.peaks.map(peak => calibrationArea(sample, peak)), [80, 40]);
+  assert.deepEqual(sample.peaks.map(peak => model.evaluate(calibrationArea(sample, peak))), [20, 10]);
+  const previous = { lanes: state.lanes, integrationMethod: state.integrationMethod };
+  try {
+    state.lanes = plate;
+    state.integrationMethod = 'calibration';
+    const calibrated = reportRows(sample);
+    assert.match(calibrated, />80\.0<\/td><td>A<\/td><td>20\.00/);
+    state.integrationMethod = 'relative';
+    const relative = reportRows(sample);
+    assert.match(relative, /66\.7%/);
+    assert.match(relative, /50\.0%/);
+  } finally {
+    Object.assign(state, previous);
+  }
+  // A manual window edit uses the current d(i) endpoints, even after changing modes.
+  Object.assign(sample.peaks[0], { manual: true, area_lb: 1, area_rb: 3 });
+  assert.equal(calibrationArea(sample, sample.peaks[0]), 20);
+  assert.deepEqual(sample.peaks.map(p => p.area), [200, 100]);
+  assert.ok(Number.isNaN(calibrationArea({ profile_analysis: sample.profile_analysis }, sample.peaks[0])));
+});
+
+test('split peaks partition the unscaled union, with separate baselines and no gap signal', () => {
+  const group = { id: 'g', integration_segments: [{ lb: 0, rb: 2 }, { lb: 4, rb: 6 }],
+    components: [{ fit_area: 30 }, { fit_area: 10 }] };
+  const lane = { profile_display: [3, 15, 3, 95, 7, 11, 7], fit_groups: [group] };
+  const parts = [0, 1].map(index => ({ area_method: 'deconvolved', fit_group_id: 'g',
+    fit_component_index: index, area: index === 0 ? 120 : 40 }));
+  assert.deepEqual(parts.map(p => calibrationArea(lane, p)), [12, 4]);
+  group.components[0].area_fraction = 0.625;
+  group.components[1].area_fraction = 0.375;
+  assert.deepEqual(parts.map(p => calibrationArea(lane, p)), [10, 6]);
+  group.integration_segments = [{ lb: 0, rb: 4 }];
+  lane.profile_display = [0, 10, 16, 6, 0];
+  assert.deepEqual(parts.map(p => calibrationArea(lane, p)), [20, 12]);
 });

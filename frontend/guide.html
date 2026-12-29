@@ -155,7 +155,7 @@
       <p>Open <strong>Settings → Shoulder sensitivity</strong>. At <strong>Off (0)</strong>, detection and area measurement follow the ordinary peak method. A higher value checks the smoothed profile for a possible hidden shoulder and compares one fitted asymmetric peak with two. A weak, noisy or unstable candidate stays <strong>Unresolved</strong> and is kept as a single peak.</p>
       <p>When Shoulder sensitivity is on, <strong>Default asymmetry</strong> is checked and uses the established split calculation. Uncheck it to set <strong>Maximum peak asymmetry (R)</strong> from 1 to 5. R is the larger fitted half-width divided by the smaller; 1 requires symmetric components. The app rejects a shape-limited split if its squared fitting error is over 5% worse than the best unrestricted fit.</p>
       <p>For a supported candidate, use <strong>Split</strong> or <strong>Keep single</strong> in the Profile tab. The blue line is always the measured profile. Teal shows the fitted total and purple dashed lines show its two components. A Split can be reversed without recalculating other peaks. Fitted components are read-only; choose Keep single to edit the ordinary peak.</p>
-      <div class="callout"><strong>Fitted area:</strong> Peak width % sets a threshold interval around each fitted component. The app integrates the measured normalized signal over their union, counting overlap once and excluding any gap. Fitted component shapes then allocate that measured cluster area between the two peaks. Table percentages and calibration use these allocated areas. The fitted curves do not replace the measured profile.</div>
+      <div class="callout"><strong>Fitted area:</strong> Peak width % sets a threshold interval around each fitted component. The app integrates the signal for the selected table over their union, counting overlap once and excluding any gap. Fitted component shapes then allocate that measured cluster area between the two peaks. Table percentages and calibration use these allocated areas. The fitted curves do not replace the measured profile.</div>
 
       <h3>Edit menu</h3>
       <ul>
@@ -173,7 +173,7 @@
         <div class="legend-item"><span class="dot gold"></span><span><strong>Gold</strong> — automatically detected peak.</span></div>
         <div class="legend-item"><span class="dot red"></span><span><strong>Red with an asterisk</strong> — manually added or adjusted peak.</span></div>
       </div>
-      <div class="callout"><strong>Ordinary area:</strong> peak area is the baseline-corrected trapezoidal area of the normalized analytical profile between the two vertical integration boundaries. The shaded band shows the measured interval.</div>
+      <div class="callout"><strong>Ordinary area:</strong> The app integrates each peak above its endpoint baseline by the trapezoidal rule. Relative percentages use the lane-normalised profile. Area calibration uses the same limits on the smoothed profile before lane normalisation. The shaded band shows the measured interval.</div>
     </section>
 
     <section id="results">
@@ -192,7 +192,7 @@
           <p>For gels or blots, set at least two peaks with known positive molecular weights to <strong>S</strong>, then set unknowns to <strong>A</strong>. The app interpolates or extrapolates piecewise in log<sub>10</sub>(MW) versus Rf space.</p>
         </div>
       </div>
-      <p>Peak and lane names can be edited directly. Calibration standards are collected from every lane in the current image, not only the active lane. Each lane's signal is separately normalized before area integration, so validate cross-lane response before using Area Calibration for absolute amounts.</p>
+      <p>Peak and lane names can be edited directly. Calibration standards are collected from every lane in the current image, not only the active lane. Check the calibration with known amounts before reporting absolute results.</p>
 
       <h3>Export a report</h3>
       <ul>

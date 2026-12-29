@@ -27,8 +27,8 @@ rollback.
 - Server-computed density profiles and automatic peak detection
 - Manual peak add, move, resize and delete workflows
 - Optional shoulder fitting with the established default mode or a user-set peak asymmetry limit, per-candidate Split/Keep review and measured area allocation
-- Peak areas calculated from the normalized analytical profile and explicit
-  integration bounds
+- Relative areas measured on the normalised profile and calibration areas
+  measured before lane normalisation, with shared integration bounds
 - Relative, area-calibration and molecular-weight calibration modes
 - Printable active-lane and all-lane reports
 - RGB image-projection controls with a custom target, adjustable ±nm window,
